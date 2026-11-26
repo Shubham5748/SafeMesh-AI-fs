@@ -64,9 +64,13 @@ class FallDetectionManager(
     private var currentPhase = FallPhase.IDLE
     private var verificationJob: Job? = null
     private var isInCooldown = false
+    private var lastFallDetectedTimeMs = 0L
 
     fun startMonitoring() {
-        if (_isMonitoring.value || sensorManager == null) return
+        if (_isMonitoring.value || sensorManager == null || accelerometer == null) return
+
+        // Defensively unregister before registering to prevent duplicate listeners
+        sensorManager.unregisterListener(this)
 
         accelerometer?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
@@ -78,12 +82,12 @@ class FallDetectionManager(
     }
 
     fun stopMonitoring() {
-        if (!_isMonitoring.value) return
-
         sensorManager?.unregisterListener(this)
         verificationJob?.cancel()
+        verificationJob = null
         currentPhase = FallPhase.IDLE
         _fallPhase.value = FallPhase.IDLE
+        isInCooldown = false
         _isMonitoring.value = false
     }
 
@@ -119,7 +123,8 @@ class FallDetectionManager(
     }
 
     private fun processMotionVector(magnitude: Float) {
-        if (isInCooldown) return
+        val now = System.currentTimeMillis()
+        if (isInCooldown || (now - lastFallDetectedTimeMs < cooldownDurationMs)) return
 
         when (currentPhase) {
             FallPhase.IDLE -> {
@@ -162,17 +167,21 @@ class FallDetectionManager(
             while (System.currentTimeMillis() - startTime < stillnessDurationMs) {
                 delay(100)
                 val currentMag = _liveMagnitude.value
-                if (currentMag < stillnessMin || currentMag > stillnessMax) {
+                val currentGyro = _liveGyroscopeMagnitude.value
+                // Accelerometer outside rest gravity, or gyroscope rotating actively (> 1.5 rad/s)
+                if (currentMag < stillnessMin || currentMag > stillnessMax || (_hasGyroscope.value && currentGyro > 1.5f)) {
                     resetToIdle()
                     return@launch
                 }
             }
 
             // Sustained stillness verified
-            if (currentPhase == FallPhase.STILLNESS_CHECK && !isInCooldown) {
+            val now = System.currentTimeMillis()
+            if (currentPhase == FallPhase.STILLNESS_CHECK && !isInCooldown && (now - lastFallDetectedTimeMs >= cooldownDurationMs)) {
                 currentPhase = FallPhase.CONFIRMED
                 _fallPhase.value = FallPhase.CONFIRMED
                 isInCooldown = true
+                lastFallDetectedTimeMs = now
 
                 onFallDetected("Possible Fall Detected (High impact + stillness)")
 

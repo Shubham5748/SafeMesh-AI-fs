@@ -40,10 +40,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.safemesh.ai.data.ble.BleRelayState
 import com.safemesh.ai.ui.components.GlassPanel
 import com.safemesh.ai.ui.theme.AccentBlue
 import com.safemesh.ai.ui.theme.AccentGreen
 import com.safemesh.ai.ui.theme.AccentRed
+import com.safemesh.ai.ui.theme.AccentYellow
 import com.safemesh.ai.ui.theme.BgDark
 import com.safemesh.ai.ui.theme.TextMuted
 import com.safemesh.ai.ui.theme.TextPrimary
@@ -51,6 +53,7 @@ import com.safemesh.ai.ui.theme.TextPrimary
 @Composable
 fun HomeScreen(
     userName: String,
+    bleRelayState: BleRelayState = BleRelayState.OFF,
     onSosClick: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "sosPulse")
@@ -139,8 +142,23 @@ fun HomeScreen(
             StatusCard(
                 icon = Icons.Default.Bluetooth,
                 label = "BLE Mesh",
-                value = "Standby",
-                statusColor = AccentBlue,
+                value = when (bleRelayState) {
+                    BleRelayState.SCANNING -> "Scanning"
+                    BleRelayState.ADVERTISING -> "Broadcasting"
+                    BleRelayState.RELAY_ACTIVE -> "Mesh Active"
+                    BleRelayState.BLUETOOTH_OFF -> "BT Off"
+                    BleRelayState.PERMISSIONS_REQUIRED -> "Perm Req"
+                    BleRelayState.NO_BLE_SUPPORT -> "No BLE"
+                    BleRelayState.ERROR -> "Error"
+                    BleRelayState.OFF -> "Standby"
+                },
+                statusColor = when (bleRelayState) {
+                    BleRelayState.RELAY_ACTIVE, BleRelayState.ADVERTISING -> AccentGreen
+                    BleRelayState.SCANNING -> AccentBlue
+                    BleRelayState.PERMISSIONS_REQUIRED, BleRelayState.BLUETOOTH_OFF -> AccentYellow
+                    BleRelayState.ERROR, BleRelayState.NO_BLE_SUPPORT -> AccentRed
+                    BleRelayState.OFF -> TextMuted
+                },
                 modifier = Modifier.weight(1f)
             )
             StatusCard(

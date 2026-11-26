@@ -1,9 +1,11 @@
 package com.safemesh.ai
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import com.safemesh.ai.service.SafeMeshForegroundService
 import com.safemesh.ai.ui.navigation.MainAppNavigation
 import com.safemesh.ai.ui.theme.SafeMeshAITheme
 import com.safemesh.ai.ui.viewmodel.EmergencyViewModel
@@ -22,6 +24,13 @@ class MainActivity : ComponentActivity() {
             SafeMeshAITheme {
                 MainAppNavigation(viewModel = viewModel)
             }
+        }
+        // Start background protection service — wrapped in try-catch so a
+        // service failure never prevents the app from opening.
+        try {
+            SafeMeshForegroundService.start(this)
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Could not start foreground service: ${e.message}")
         }
     }
 }

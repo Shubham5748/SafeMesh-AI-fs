@@ -61,6 +61,7 @@ fun MainAppNavigation(
     val userName by viewModel.userName.collectAsState()
     val backendUrl by viewModel.backendUrl.collectAsState()
     val contacts by viewModel.contacts.collectAsState()
+    val bleRelayState by viewModel.bleRelayState.collectAsState()
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -126,6 +127,7 @@ fun MainAppNavigation(
                 composable(Screen.Home.route) {
                     HomeScreen(
                         userName = userName,
+                        bleRelayState = bleRelayState,
                         onSosClick = {
                             viewModel.startSosCountdown(reason = "Manual SOS Trigger from Home")
                         }

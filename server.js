@@ -1,4 +1,4 @@
-import express from 'express';
+﻿import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import twilio from 'twilio';
@@ -39,7 +39,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.post('/api/emergency', async (req, res) => {
-  const { contacts, reason, userName, location } = req.body;
+  const { contacts, reason, userName, location, simulate } = req.body;
 
   const contactCount = Array.isArray(contacts) ? contacts.length : 0;
   const hasCoordinates = Boolean(location && location.latitude && location.longitude);
@@ -58,7 +58,7 @@ app.post('/api/emergency', async (req, res) => {
     locString = `https://www.google.com/maps?q=${location.latitude},${location.longitude}`;
   }
 
-  const smsMessage = `🚨 SAFEMESH AI SOS\nEmergency detected for ${name}\nType: ${emergencyReason}\nLocation: ${locString}\nPlease check on them immediately.`;
+  const smsMessage = `SAFEMESH SOS ALERT: Emergency detected for ${name}. Reason: ${emergencyReason}. Location: ${locString}. Please check on them immediately.`;
 
   let spokenLoc = 'Location unavailable.';
   if (location && location.latitude && location.longitude) {
@@ -71,12 +71,14 @@ app.post('/api/emergency', async (req, res) => {
   let smsSent = 0;
   let callsSent = 0;
 
-  if (isSimulationMode) {
+  const maskPhone = (p) => p && p.length > 4 ? `${p.substring(0, 3)}***${p.substring(p.length - 2)}` : '***';
+
+  if (isSimulationMode || simulate === true) {
     console.log('--- SIMULATION MODE: SOS DISPATCHED ---');
     console.log(`Reason: ${emergencyReason}`);
     console.log(`User: ${name}`);
     console.log(`Location: ${locString}`);
-    console.log(`Contacts to notify: ${contacts.map(c => c.phone).join(', ')}`);
+    console.log(`Contacts to notify: ${contacts.map(c => maskPhone(c.phone)).join(', ')}`);
     console.log(`SMS Content:\n${smsMessage}`);
     
     for (const contact of contacts) {
@@ -160,6 +162,6 @@ app.post('/api/emergency', async (req, res) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`SafeMesh AI Backend running on port ${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`SafeMesh AI Backend running on http://0.0.0.0:${PORT}`);
 });

@@ -40,7 +40,8 @@ class VoiceDistressManager(
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isRequestedActive = false
-    private var isTriggerCooldown = false
+    private var lastTriggerTimeMs = 0L
+    private val cooldownDurationMs = 15000L
     private var restartAttempts = 0
     private val maxConsecutiveErrors = 4
 
@@ -65,13 +66,20 @@ class VoiceDistressManager(
     )
 
     fun startListening() {
-        if (!_isVoiceSupported.value) {
+        val available = SpeechRecognizer.isRecognitionAvailable(context)
+        _isVoiceSupported.value = available
+        if (!available) {
             _voiceState.value = VoiceState.UNAVAILABLE
             return
         }
 
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             _voiceState.value = VoiceState.PERMISSION_REQUIRED
+            return
+        }
+
+        // Avoid multiple simultaneous sessions if already active and listening
+        if (isRequestedActive && speechRecognizer != null && _voiceState.value == VoiceState.LISTENING) {
             return
         }
 
@@ -84,6 +92,7 @@ class VoiceDistressManager(
 
     fun stopListening() {
         isRequestedActive = false
+        restartAttempts = 0
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
             try {
@@ -104,9 +113,17 @@ class VoiceDistressManager(
 
         try {
             speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                setRecognitionListener(this@VoiceDistressManager)
+            speechRecognizer = null
+
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+            if (recognizer == null) {
+                _voiceState.value = VoiceState.UNAVAILABLE
+                isRequestedActive = false
+                return
             }
+
+            recognizer.setRecognitionListener(this@VoiceDistressManager)
+            speechRecognizer = recognizer
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -117,7 +134,7 @@ class VoiceDistressManager(
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             }
 
-            speechRecognizer?.startListening(intent)
+            recognizer.startListening(intent)
             _voiceState.value = VoiceState.LISTENING
         } catch (e: Exception) {
             _voiceState.value = VoiceState.UNAVAILABLE
@@ -148,7 +165,9 @@ class VoiceDistressManager(
     }
 
     private fun processSpeechBundle(bundle: Bundle?) {
-        if (bundle == null || isTriggerCooldown) return
+        if (bundle == null) return
+        val now = System.currentTimeMillis()
+        if (now - lastTriggerTimeMs < cooldownDurationMs) return
 
         val matches = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
         for (rawText in matches) {
@@ -170,16 +189,12 @@ class VoiceDistressManager(
     }
 
     private fun triggerDistress(keyword: String) {
-        if (isTriggerCooldown) return
-        isTriggerCooldown = true
+        val now = System.currentTimeMillis()
+        if (now - lastTriggerTimeMs < cooldownDurationMs) return
+        lastTriggerTimeMs = now
         _lastDetectedPhrase.value = keyword
 
         onDistressDetected("Voice Distress Detected (Heard \"$keyword\")")
-
-        // 15-second cooldown to avoid duplicate SOS countdown loops
-        mainHandler.postDelayed({
-            isTriggerCooldown = false
-        }, 15000L)
     }
 
     override fun onError(error: Int) {

@@ -186,6 +186,17 @@ fun EmergencyOverlayScreen(
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center
                     )
+                    Spacer(modifier = Modifier.height(28.dp))
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier = Modifier.height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cancel Dispatch", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
 

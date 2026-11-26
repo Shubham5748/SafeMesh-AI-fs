@@ -5,6 +5,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.safemesh.ai.data.ble.BleRelayManager
+import com.safemesh.ai.data.ble.BleRelayState
+import com.safemesh.ai.data.ble.HopEvent
+import com.safemesh.ai.data.ble.SosPacket
 import com.safemesh.ai.data.model.EmergencyContact
 import com.safemesh.ai.data.model.EmergencyResponse
 import com.safemesh.ai.data.model.LocationData
@@ -20,6 +24,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed class SosUiState {
@@ -39,14 +44,10 @@ class EmergencyViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val userName: StateFlow<String> = repository.userNameFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Shubham Chaubey")
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "User")
 
     val backendUrl: StateFlow<String> = repository.backendUrlFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "http://10.0.2.2:3001/")
-
-    // Safety Setting: Simulation-Only mode is enabled by default to prevent real dispatches during dev/testing
-    private val _isSimulationOnly = MutableStateFlow(true)
-    val isSimulationOnly: StateFlow<Boolean> = _isSimulationOnly.asStateFlow()
 
     private val _sosState = MutableStateFlow<SosUiState>(SosUiState.Idle)
     val sosState: StateFlow<SosUiState> = _sosState.asStateFlow()
@@ -56,7 +57,6 @@ class EmergencyViewModel(
         context = application.applicationContext,
         scope = viewModelScope,
         onFallDetected = { reason ->
-            // Only trigger countdown if not already active
             if (_sosState.value is SosUiState.Idle) {
                 startSosCountdown(reason)
             }
@@ -67,9 +67,20 @@ class EmergencyViewModel(
     val voiceDistressManager = VoiceDistressManager(
         context = application.applicationContext,
         onDistressDetected = { reason ->
-            // Only trigger countdown if not already active
             if (_sosState.value is SosUiState.Idle) {
                 startSosCountdown(reason)
+            }
+        }
+    )
+
+    // Bluetooth Low Energy Mesh Relay Manager
+    val bleRelayManager = BleRelayManager(
+        context = application.applicationContext,
+        scope = viewModelScope,
+        onSosPacketReceived = { packet ->
+            if (_sosState.value is SosUiState.Idle) {
+                val locInfo = if (packet.latitude != null) " with GPS" else ""
+                startSosCountdown(reason = "BLE Mesh SOS (Hop ${packet.hopCount}$locInfo)")
             }
         }
     )
@@ -86,12 +97,17 @@ class EmergencyViewModel(
     val isVoiceSupported: StateFlow<Boolean> = voiceDistressManager.isVoiceSupported
     val lastDetectedPhrase: StateFlow<String> = voiceDistressManager.lastDetectedPhrase
 
-    private var countdownJob: Job? = null
-    private var lastCapturedLocation: LocationData? = null
+    // BLE Mesh Relay State Flows
+    val bleRelayState: StateFlow<BleRelayState> = bleRelayManager.bleRelayState
+    val bleErrorMessage: StateFlow<String?> = bleRelayManager.errorMessage
+    val bleHopLog: StateFlow<List<HopEvent>> = bleRelayManager.hopLog
+    val bleTotalHops: StateFlow<Int> = bleRelayManager.totalHopsRelayed
+    val isBleScanning: StateFlow<Boolean> = bleRelayManager.isScanning
+    val isBleAdvertising: StateFlow<Boolean> = bleRelayManager.isAdvertising
 
-    fun setSimulationOnlyMode(enabled: Boolean) {
-        _isSimulationOnly.value = enabled
-    }
+    private var countdownJob: Job? = null
+    private var dispatchJob: Job? = null
+    private var lastCapturedLocation: LocationData? = null
 
     fun toggleSensorMonitoring(enable: Boolean) {
         if (enable) {
@@ -110,6 +126,10 @@ class EmergencyViewModel(
     }
 
     fun startSosCountdown(reason: String = "Manual SOS Trigger") {
+        if (_sosState.value !is SosUiState.Idle) {
+            return
+        }
+
         countdownJob?.cancel()
         _sosState.value = SosUiState.CountingDown(secondsRemaining = 10, reason = reason)
 
@@ -121,7 +141,7 @@ class EmergencyViewModel(
                     if (sec > 0) {
                         _sosState.value = current.copy(secondsRemaining = sec)
                     } else {
-                        // Countdown completed -> Trigger Dispatch (or Simulated dispatch if simulation mode)
+                        countdownJob = null
                         executeDispatch(reason)
                         break
                     }
@@ -134,58 +154,41 @@ class EmergencyViewModel(
 
     fun cancelSos() {
         countdownJob?.cancel()
+        countdownJob = null
+        dispatchJob?.cancel()
+        dispatchJob = null
+        lastCapturedLocation = null
         _sosState.value = SosUiState.Idle
     }
 
     fun sendNow(reason: String) {
+        if (_sosState.value is SosUiState.Dispatching) return
         countdownJob?.cancel()
+        countdownJob = null
         executeDispatch(reason)
     }
 
     private fun executeDispatch(reason: String) {
-        viewModelScope.launch {
+        dispatchJob?.cancel()
+        dispatchJob = viewModelScope.launch {
             _sosState.value = SosUiState.Dispatching(reason = reason, locationStatus = "Acquiring GPS location...")
 
             // 1. Get GPS Location
             val locationResult = repository.getLocation()
+            if (!isActive) return@launch
             lastCapturedLocation = locationResult.getOrNull()
 
-            // Check if in Simulation-Only Mode
-            if (_isSimulationOnly.value) {
-                _sosState.value = SosUiState.Dispatching(
-                    reason = reason,
-                    locationStatus = "[Simulation-Only Mode] GPS acquired. Simulating dispatch..."
-                )
-                delay(1200)
-
-                // Simulated response - NO network request, NO real calls/SMS sent
-                val simulatedResponse = EmergencyResponse(
-                    success = true,
-                    simulated = true,
-                    smsSent = contacts.value.size,
-                    callsSent = contacts.value.size,
-                    location = lastCapturedLocation != null,
-                    locationUrl = lastCapturedLocation?.let { "https://www.google.com/maps?q=${it.latitude},${it.longitude}" },
-                    results = emptyList()
-                )
-
-                _sosState.value = SosUiState.Delivered(
-                    response = simulatedResponse,
-                    locationData = lastCapturedLocation
-                )
-                return@launch
-            }
-
-            // Real dispatch mode (only when user explicitly disabled Simulation-Only mode)
             _sosState.value = SosUiState.Dispatching(
                 reason = reason,
                 locationStatus = if (lastCapturedLocation != null) "Location acquired. Contacting server..." else "Location unavailable. Contacting server..."
             )
 
+            // 2. Try real network dispatch
             val dispatchResult = repository.dispatchEmergency(
                 reason = reason,
                 location = lastCapturedLocation
             )
+            if (!isActive) return@launch
 
             dispatchResult.fold(
                 onSuccess = { response ->
@@ -193,18 +196,34 @@ class EmergencyViewModel(
                         response = response,
                         locationData = lastCapturedLocation
                     )
+                    // Also broadcast via BLE mesh so nearby phones are alerted
+                    broadcastSosViaBle(includeGps = lastCapturedLocation != null)
                 },
                 onFailure = { error ->
+                    // 3. Network failed — fall back to BLE mesh relay
+                    _sosState.value = SosUiState.Dispatching(
+                        reason = reason,
+                        locationStatus = "No internet. Broadcasting SOS via BLE mesh..."
+                    )
+                    delay(800)
+                    if (!isActive) return@launch
+                    broadcastSosViaBle(includeGps = lastCapturedLocation != null)
+
+                    // Show error with BLE fallback info
                     _sosState.value = SosUiState.Error(
-                        message = error.localizedMessage ?: "Emergency dispatch failed"
+                        message = "Network dispatch failed: ${error.localizedMessage ?: "Network error"}.\nSOS broadcast via BLE mesh — nearby SafeMesh phones will relay."
                     )
                 }
             )
+            dispatchJob = null
         }
     }
 
     fun resetSosState() {
         countdownJob?.cancel()
+        countdownJob = null
+        dispatchJob?.cancel()
+        dispatchJob = null
         _sosState.value = SosUiState.Idle
     }
 
@@ -238,10 +257,34 @@ class EmergencyViewModel(
         }
     }
 
+    fun toggleBleRelay(enable: Boolean) {
+        if (enable) {
+            bleRelayManager.startScanning()
+        } else {
+            bleRelayManager.stop()
+        }
+    }
+
+    fun broadcastSosViaBle(includeGps: Boolean = false) {
+        val lat = if (includeGps) lastCapturedLocation?.latitude else null
+        val lon = if (includeGps) lastCapturedLocation?.longitude else null
+        val packet = SosPacket.create(hasGps = includeGps && lat != null && lon != null, latitude = lat, longitude = lon)
+        bleRelayManager.startSosAdvertise(packet)
+    }
+
+    fun stopBleAdvertising() {
+        bleRelayManager.stopAdvertising()
+    }
+
+    fun clearBleLog() {
+        bleRelayManager.clearLog()
+    }
+
     override fun onCleared() {
         super.onCleared()
         fallDetectionManager.stopMonitoring()
         voiceDistressManager.stopListening()
+        bleRelayManager.stop()
     }
 }
 

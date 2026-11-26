@@ -19,6 +19,13 @@ class LocationService(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(timeoutMillis: Long = 10000L): Result<LocationData> {
+        val fineGranted = ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        if (!fineGranted && !coarseGranted) {
+            return Result.failure(Exception("Location permission denied. Please grant location permission in settings."))
+        }
+
         return try {
             val result = withTimeoutOrNull(timeoutMillis) {
                 // Try last known location first
