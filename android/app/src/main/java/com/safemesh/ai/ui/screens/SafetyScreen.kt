@@ -98,13 +98,13 @@ fun SafetyScreen(
         }
     }
 
-    // Automatically manage sensor, voice, and BLE lifecycle with Composable lifecycle
+    // Automatically manage sensor and voice lifecycle with Composable lifecycle
+    // (BLE relay stays managed by shared BleRelayManager / foreground service)
     DisposableEffect(Unit) {
         viewModel.toggleSensorMonitoring(true)
         onDispose {
             viewModel.toggleSensorMonitoring(false)
             viewModel.toggleVoiceListening(false)
-            viewModel.toggleBleRelay(false)
         }
     }
 

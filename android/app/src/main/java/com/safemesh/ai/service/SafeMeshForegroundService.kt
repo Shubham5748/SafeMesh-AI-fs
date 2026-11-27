@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.safemesh.ai.MainActivity
 import com.safemesh.ai.R
+import com.safemesh.ai.SafeMeshApplication
 import com.safemesh.ai.data.ble.BleRelayManager
 import com.safemesh.ai.data.local.PreferencesManager
 import com.safemesh.ai.data.location.LocationService
@@ -82,15 +83,17 @@ class SafeMeshForegroundService : Service() {
             }
         )
 
-        // BLE mesh scanning in background — relay SOS packets and dispatch if received
-        bleRelayManager = BleRelayManager(
-            context = applicationContext,
-            scope = serviceScope,
-            onSosPacketReceived = { packet ->
-                Log.i(TAG, "BLE SOS received in background: hop=${packet.hopCount}")
-                handleEmergency("BLE Mesh SOS (Hop ${packet.hopCount})")
+        // Shared BLE mesh scanning in background — relay SOS packets and dispatch if app is in background
+        val app = application as SafeMeshApplication
+        bleRelayManager = app.bleRelayManager
+        serviceScope.launch {
+            bleRelayManager.incomingSosPackets.collect { packet ->
+                if (!app.isUiActive) {
+                    Log.i(TAG, "BLE SOS received in background: hop=${packet.hopCount}")
+                    handleEmergency("BLE Mesh SOS (Hop ${packet.hopCount})")
+                }
             }
-        )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -123,7 +126,6 @@ class SafeMeshForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         fallDetectionManager.stopMonitoring()
-        bleRelayManager.stop()
         serviceScope.cancel()
         Log.i(TAG, "SafeMesh Foreground Service stopped")
     }

@@ -33,4 +33,14 @@ class MainActivity : ComponentActivity() {
             Log.e("MainActivity", "Could not start foreground service: ${e.message}")
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        (application as SafeMeshApplication).isUiActive = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        (application as SafeMeshApplication).isUiActive = false
+    }
 }

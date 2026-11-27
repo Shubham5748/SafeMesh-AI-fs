@@ -22,8 +22,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -75,7 +78,7 @@ enum class BleRelayState {
 class BleRelayManager(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onSosPacketReceived: (SosPacket) -> Unit
+    private val onSosPacketReceived: ((SosPacket) -> Unit)? = null
 ) {
 
     // BLE system services — may be null on devices without BLE hardware
@@ -114,6 +117,9 @@ class BleRelayManager(
 
     private val _isAdvertising = MutableStateFlow(false)
     val isAdvertising: StateFlow<Boolean> = _isAdvertising.asStateFlow()
+
+    private val _incomingSosPackets = MutableSharedFlow<SosPacket>(extraBufferCapacity = 16)
+    val incomingSosPackets: SharedFlow<SosPacket> = _incomingSosPackets.asSharedFlow()
 
     /** True if the device has BLE hardware */
     val hasBleSupport: Boolean
@@ -163,15 +169,6 @@ class BleRelayManager(
             return
         }
 
-        // Filter by manufacturer ID so we only process SafeMesh packets
-        val scanFilter = ScanFilter.Builder()
-            .setManufacturerData(
-                SosPacket.MANUFACTURER_ID,
-                byteArrayOf(SosPacket.MAGIC_BYTE_0, SosPacket.MAGIC_BYTE_1),
-                byteArrayOf(0xFF.toByte(), 0xFF.toByte())
-            )
-            .build()
-
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
@@ -197,7 +194,9 @@ class BleRelayManager(
         }
 
         try {
-            bleScanner.startScan(listOf(scanFilter), settings, cb)
+            // Pass null filter so OEM hardware ScanFilter bugs do not drop 0xFFFE manufacturer beacons;
+            // handleScanResult() performs exact software filtering on MANUFACTURER_ID + magic bytes.
+            bleScanner.startScan(null, settings, cb)
             scanner = bleScanner
             scanCallback = cb
             _isScanning.value = true
@@ -387,9 +386,12 @@ class BleRelayManager(
 
         Log.i(TAG, "Received SOS packet: $packet (RSSI: ${result.rssi} dBm)")
 
-        // 4. Notify ViewModel (triggers countdown in Simulation-Only mode, no real dispatch)
+        // 4. Notify observers (ViewModel or ForegroundService) on main thread
         if (packet.isSosActive) {
-            onSosPacketReceived(packet)
+            _incomingSosPackets.tryEmit(packet)
+            scope.launch(Dispatchers.Main) {
+                onSosPacketReceived?.invoke(packet)
+            }
         }
 
         // 5. Log the hop event for UI

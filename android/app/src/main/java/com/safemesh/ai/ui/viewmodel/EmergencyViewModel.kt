@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.safemesh.ai.SafeMeshApplication
 import com.safemesh.ai.data.ble.BleRelayManager
 import com.safemesh.ai.data.ble.BleRelayState
 import com.safemesh.ai.data.ble.HopEvent
@@ -73,17 +74,19 @@ class EmergencyViewModel(
         }
     )
 
-    // Bluetooth Low Energy Mesh Relay Manager
-    val bleRelayManager = BleRelayManager(
-        context = application.applicationContext,
-        scope = viewModelScope,
-        onSosPacketReceived = { packet ->
-            if (_sosState.value is SosUiState.Idle) {
-                val locInfo = if (packet.latitude != null) " with GPS" else ""
-                startSosCountdown(reason = "BLE Mesh SOS (Hop ${packet.hopCount}$locInfo)")
+    // Shared Bluetooth Low Energy Mesh Relay Manager (shared with SafeMeshForegroundService)
+    val bleRelayManager: BleRelayManager = (application as SafeMeshApplication).bleRelayManager
+
+    init {
+        viewModelScope.launch {
+            bleRelayManager.incomingSosPackets.collect { packet ->
+                if (_sosState.value is SosUiState.Idle) {
+                    val locInfo = if (packet.latitude != null) " with GPS" else ""
+                    startSosCountdown(reason = "BLE Mesh SOS (Hop ${packet.hopCount}$locInfo)")
+                }
             }
         }
-    )
+    }
 
     val isSensorMonitoring: StateFlow<Boolean> = fallDetectionManager.isMonitoring
     val liveMagnitude: StateFlow<Float> = fallDetectionManager.liveMagnitude
@@ -284,7 +287,6 @@ class EmergencyViewModel(
         super.onCleared()
         fallDetectionManager.stopMonitoring()
         voiceDistressManager.stopListening()
-        bleRelayManager.stop()
     }
 }
 
